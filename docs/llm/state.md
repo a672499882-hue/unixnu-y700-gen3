@@ -71,7 +71,7 @@ it sets the safety timer, and the tablet would restart then.
 - AirDrop: an iPhone, two tablets
 - the battery cost of the connections an idle Mac keeps open to the tablet for AirDrop, about 5 small frames a second
 - charge limit: taking the plug out and in during a pause
-- rear camera: whether its automatic focus is good (the lens moves, the pictures were not judged), good light, the other three positions, Photo Booth with two cameras
+- rear camera: good light, the other three positions
 - login screen: turning by hand before anybody logs in. Lying flat it came up in the position of the last session
 - FaceTime with the camera
 - a power cut while writing; the picture at 180 degrees; running with the charger out and a nearly empty battery
@@ -86,7 +86,7 @@ it sets the safety timer, and the tablet would restart then.
 2. **The chip's main supplies stay on in sleep.** The last step froze the tablet beyond the watchdog. Only with somebody at the buttons: [sleep.md](sleep.md#11-open).
 3. **AirDrop, what is left.** Both directions work (numbers in [WHAT-WORKS](../WHAT-WORKS.md), causes in [lessons.md](lessons.md#airdrop)). Once in six sends a Mac did not find the tablet: it asked five times for our address and heard no answer. Code that repeats macOS's answer is in the driver, but **switched off, because it never ran on the tablet**: first it looked for the wrong form of AirDrop's name, and with that repaired it still never began, reason not known (`airdrop 78` switches it on). Transfers to the tablet still differ a lot, 0.5 to 11.7 s for 10 MB, cause unknown. One transfer to the tablet once stopped after about 4 MB, its frames acknowledged by the chip but not seen by the driver; not seen again since.
 4. **Memory delay** is 182 ns, in Android 101 ns. Cause unknown.
-5. **Rear camera**: runs as a second webcam since 2026-12-29, upright and with natural colours by eye in weak light (2026-12-30), though there is no colour matrix yet. The focus motor is driven since 2026-12-30: the lens moves and an automatic focus is on, but **nobody has judged yet whether near things are sharp**. It needs a `[rear lens]` part in the settings, see [../../apps/README.md](../../apps/README.md).
+5. **Rear camera**: runs as a second webcam since 2026-12-29, upright and with natural colours by eye in weak light (2026-12-30), though there is no colour matrix yet. The focus motor is driven since 2026-12-30: the automatic focus works, judged by eye in Photo Booth on 2026-12-31, where both cameras were used one after the other. It needs a `[rear lens]` part in the settings, see [../../apps/README.md](../../apps/README.md).
 6. **Not translated for graphics**: mesh shaders, tessellation and more, see WHAT-WORKS. **Ray tracing** works in our tests, off for apps. Compute functions use the chip's own ray instruction, about 2 times as fast as software over all our test scenes and 3.5 times in the one with 100,000 triangles ([ray-hardware.md](ray-hardware.md)). In software: motion, curves, vertex and fragment functions. Missing: intersection function buffers, direct access to intersection results, rays from indirect command buffers, Metal 4. An error can land on a neighbour of the command buffer that caused it.
    **A long graphics job still stops the picture** until it is done or, after 1 to 1.5 s, thrown away: the graphics cannot interrupt a job. The program is not told that its job was lost.
 7. **Chip grade**: the driver should read the feature code and leave out 903 MHz on a chip of grade 1.

@@ -18,6 +18,6 @@
   first two hexadecimal, the pause in microseconds. **That file is Lenovo's and not included.** `test/run.sh` checks the program on a Mac.
   A part `[rear lens]` makes it focus: `address` and `position` (register) of the motor, `identity REGISTER VALUE` to know it by, `write REGISTER VALUE PAUSE` to set it up, `range LOW HIGH` or `far POSITION METRES` and `near POSITION METRES` for where the lens may go, and
   `focus off`, `focus auto` or `focus POSITION`. Without that part the lens stays at rest. `far` and `near` are your tablet's own calibration: take them from your tablet, and do not share them. `tb321fu-webcam --rear --sweep SETTINGS` and `--trace SETTINGS`
-  print numbers about sharpness and timing, no pictures. The automatic focus has not been judged by eye yet.
+  print numbers about sharpness and timing, no pictures. The automatic focus works, judged by eye on 2026-12-31.
   4 s after the last picture it switches the whole camera off; without that the next deep sleep freezes the tablet (`docs/llm/sleep.md`).
   The rear camera's longest exposure is kept short here, because its number stands in that file: see `REAR_LINES` in `camera.c`.
