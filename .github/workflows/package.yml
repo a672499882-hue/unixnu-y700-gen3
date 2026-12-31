@@ -334,7 +334,7 @@ jobs:
             | grep -v '^== ' > "$out/members.txt"
           tr '\n' '\0' < "$out/members.txt" | xargs -0 python3 scripts/bundle-ipsw-trust.py "$out/ipsw-trustcache.bin"
           python3 - "$out" ../device/scripts/check-tb321fu-payload.py <<'PY'
-          import hashlib, importlib.util, json, struct, sys
+          import hashlib, importlib.util, json, struct, subprocess, sys
           from pathlib import Path
           out = Path(sys.argv[1]).resolve()
           def module(name, path):
@@ -405,8 +405,18 @@ jobs:
           agents_dir.mkdir()
           (agents_dir / 'org.unixnu.tb321fu.loginturn.plist').write_bytes(
               (device / 'package/LaunchAgents/org.unixnu.tb321fu.loginturn.plist').read_bytes())
+          # The loginturn job and its program belong together in the shim, and
+          # the program's CDHash must be in the trust cache (check video_failures).
+          turn = subprocess.run(['zsh', str(device / 'apps/login-turn/build.sh')],
+                                capture_output=True, text=True, check=True)
+          turn_cdhash = turn.stdout.strip().splitlines()[-1].strip()
+          bin_dir = work / 'bin'
+          bin_dir.mkdir()
+          (bin_dir / 'tb321fu-loginturn').write_bytes(
+              (device / 'apps/login-turn/out/tb321fu-loginturn').read_bytes())
+          (bin_dir / 'tb321fu-loginturn').chmod(0o755)
           runtime.script('addon-add-dir.py', shims, addon, 'Library/LaunchDaemons', daemons_dir,
-                         'Library/LaunchAgents', agents_dir, *logs)
+                         'Library/LaunchAgents', agents_dir, 'bin', bin_dir, *logs)
           shim = work / 'boot-shims/bootshim/apfs_boot_util'
           cdhash = runtime.verified_cdhash(shim)
           computed = check.cdhash(shim.read_bytes())
@@ -414,7 +424,7 @@ jobs:
               raise SystemExit(f'codesign gives CDHash {cdhash}, the payload check {computed and computed.hex()}')
           metal = json.loads((out.parent / 'metal/metal-bundle.json').read_text())
           runtime.script('trust-append-module.py', out / 'ipsw-trustcache.bin', out / 'trustcache.bin', cdhash,
-                         metal['cdhash'], stand_in)
+                         metal['cdhash'], stand_in, turn_cdhash)
           trust = (out / 'trustcache.bin').read_bytes()
           failures, found = check.shim_failures(addon.read_bytes(), trust, True, awake=True)
           if failures or found != cdhash:
