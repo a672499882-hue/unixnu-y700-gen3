@@ -434,20 +434,24 @@ jobs:
           if check.trust_entries(trust).get(bytes.fromhex(metal['cdhash'])) != check.SHA256:
               raise SystemExit(f'the trust cache holds no SHA-256 entry for the Metal bundle CDHash {metal["cdhash"]}')
           stream, awake = 'org.unixnu.tb321fu.logstream.plist', 'org.unixnu.tb321fu.awake.plist'
-          def daemons(name, modes):
+          def daemons(name, modes, omit=()):
               folder = work / name
               folder.mkdir()
-              for plist, mode in modes.items():
+              for plist in (stream, awake, 'org.unixnu.tb321fu.growdata.plist',
+                            'org.unixnu.tb321fu.webcam.plist'):
+                  if plist in omit:
+                      continue
                   (folder / plist).write_bytes((device / 'package/LaunchDaemons' / plist).read_bytes())
-                  (folder / plist).chmod(mode)
-              return ('Library/LaunchDaemons', folder, *logs)
+                  (folder / plist).chmod(modes.get(plist, 0o644))
+              return ('Library/LaunchDaemons', folder, 'Library/LaunchAgents', agents_dir,
+                      'bin', bin_dir, *logs)
           for why, text, pairs in (('without the plist', 'with the log stream job', logs),
                                    ('with the plist at mode 755', f'{stream} has mode 755',
-                                    daemons('daemons-755', {stream: 0o755, awake: 0o644})),
+                                    daemons('daemons-755', {stream: 0o755})),
                                    ('without the awake plist', 'and the awake job',
-                                    daemons('daemons-stream', {stream: 0o644})),
+                                    daemons('daemons-stream', {}, omit=(awake,))),
                                    ('with the awake plist at mode 755', f'{awake} has mode 755',
-                                    daemons('daemons-awake-755', {stream: 0o644, awake: 0o755}))):
+                                    daemons('daemons-awake-755', {awake: 0o755}))):
               runtime.script('addon-add-dir.py', shims, work / 'red.bin', *pairs)
               red = check.shim_failures((work / 'red.bin').read_bytes(), trust, True, awake=True)[0]
               if not any(text in line for line in red):
