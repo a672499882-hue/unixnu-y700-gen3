@@ -393,7 +393,14 @@ jobs:
           stand_in = json.loads((work / 'absent/report.json').read_text())['cdhash']
           runtime.script('addon-add-dir.py', shims, work / 'stand-in.bin', 'bin', work / 'absent/bin')
           shims = work / 'stand-in.bin'
-          runtime.script('addon-add-dir.py', shims, addon, 'Library/LaunchDaemons', device / 'package/LaunchDaemons',
+          # Only the log stream and awake jobs belong in this shim; the other
+          # LaunchDaemons (extras, growdata, webcam) ride in later addons and
+          # check-tb321fu-payload.py refuses them here.
+          daemons_dir = work / 'daemons'
+          daemons_dir.mkdir()
+          for plist in ('org.unixnu.tb321fu.logstream.plist', 'org.unixnu.tb321fu.awake.plist'):
+              (daemons_dir / plist).write_bytes((device / 'package/LaunchDaemons' / plist).read_bytes())
+          runtime.script('addon-add-dir.py', shims, addon, 'Library/LaunchDaemons', daemons_dir,
                          *logs)
           shim = work / 'boot-shims/bootshim/apfs_boot_util'
           cdhash = runtime.verified_cdhash(shim)
