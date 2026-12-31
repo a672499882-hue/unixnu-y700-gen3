@@ -1,0 +1,47 @@
+diff --git a/ScaledPicture.h b/ScaledPicture.h
+new file mode 100644
+index 0000000..f78a4b3
+--- /dev/null
++++ b/ScaledPicture.h
+@@ -0,0 +1,41 @@
++/* Copyright (c) 2026, UniXNU contributors. All rights reserved. */
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/* A frame of another size than the panel: which part of the panel shows it, and what the display's two pipes (one for each half) need to scale
++ * it there. Plain functions, so that they run in a test on the computer too. */
++#ifndef NATIVE_SCALED_PICTURE_H
++#define NATIVE_SCALED_PICTURE_H
++#include <stdint.h>
++
++struct native_scaled {uint32_t sourceWidth,sourceHeight,x,y,width,height;};
++static inline int native_scaled_same(const struct native_scaled *a,const struct native_scaled *b) {
++    return a->sourceWidth==b->sourceWidth && a->sourceHeight==b->sourceHeight && a->x==b->x && a->y==b->y && a->width==b->width && a->height==b->height;
++}
++/* Fits a source of this size on the panel with its shape kept: whole within 2 %, otherwise centred with even borders. 0: not a size the pipes take.
++ * The pipes shrink by at most a half here (each line is fetched within its time) and enlarge by at most eight. */
++static inline int native_scaled_fit(uint32_t sourceWidth,uint32_t sourceHeight,uint32_t width,uint32_t height,struct native_scaled *out) {
++    if(!width || !height || width>4096 || height>4096 || (width&3) || (height&1) || (sourceWidth&1) || sourceWidth*8<width || sourceHeight*8<height ||
++       sourceWidth>width*3/2 || sourceHeight>height*3/2)return 0;
++    const uint64_t a=(uint64_t)sourceWidth*height,b=(uint64_t)sourceHeight*width,off=a>b?a-b:b-a;
++    out->sourceWidth=sourceWidth;out->sourceHeight=sourceHeight;out->x=out->y=0;out->width=width;out->height=height;
++    if(off*50>b) {
++        if(a>b)out->height=(uint32_t)((uint64_t)sourceHeight*width/sourceWidth)&~1u;
++        else out->width=(uint32_t)((uint64_t)sourceWidth*height/sourceHeight)&~3u;
++        out->x=(width-out->width)/2;out->y=(height-out->height)/2;
++    }
++    return out->width>=8 && out->height>=8;
++}
++/* The registers of one pipe, from its base: offset and value. Each pipe takes half the source's columns and fills half the picture; the source's
++ * middle lands exactly on the panel's, so both halves continue each other. Offsets and field meanings as Linux's dpu_hw_sspp.c and dpu_hw_util.c
++ * document them for this display block (bilinear filter, 21 bits of fraction). */
++enum {kNativeScaledRegisters=23,kNativeScalerBase=0xa00};
++static const uint16_t kNativeScaledOffsets[kNativeScaledRegisters]={0x00,0x08,0x0c,0x10, 0x100,0x104,0x108,0x110,0x114,0x118,0x120,0x124,0x128,
++    0xa10,0xa14,0xa18,0xa1c,0xa20,0xa40,0xa44,0xa48,0xa90,0xa04};
++static inline void native_scaled_pipe(const struct native_scaled *p,unsigned right,uint32_t width,uint32_t out[kNativeScaledRegisters]) {
++    const uint32_t columns=p->sourceWidth/2,wide=p->width/2,size=p->sourceHeight<<16|columns,place=right?width/2:p->x;
++    const uint32_t across=(uint32_t)(((uint64_t)columns<<21)/wide),down=(uint32_t)(((uint64_t)p->sourceHeight<<21)/p->height);
++    const uint32_t values[kNativeScaledRegisters]={size,right?columns:0,p->height<<16|wide,p->y<<16|place, 0,0,size,0,0,size,0,0,size,
++        across,down,across,down,4u|2u<<8|4u<<16|2u<<24,size,size,p->height<<16|wide,0,
++        1u|1u<<10|1u<<14|3u<<16|1u<<29|1u<<31};
++    for(unsigned i=0;i<kNativeScaledRegisters;++i)out[i]=values[i];
++}
++#endif
