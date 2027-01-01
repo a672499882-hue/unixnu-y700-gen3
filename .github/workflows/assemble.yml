@@ -69,12 +69,12 @@ jobs:
           EOF
           cat > bin/avbtool <<EOF
           #!/bin/sh
-          exec python3 "$GITHUB_WORKSPACE/aosp-avb/avbtool" "\$@"
+          exec python3 "$GITHUB_WORKSPACE/aosp-avb/avbtool.py" "\$@"
           EOF
           chmod +x bin/mkbootimg bin/avbtool
           echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
           python3 aosp-mkbootimg/mkbootimg.py --help | head -3
-          python3 aosp-avb/avbtool version
+          python3 aosp-avb/avbtool.py version
 
       - name: AOSP test key
         run: |
