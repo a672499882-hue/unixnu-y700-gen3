@@ -67,8 +67,8 @@ jobs:
       - name: UniXNU hand patches
         run: |
           set -euo pipefail
-          git -C UniXNU/drivers/AppleKeyStoreState fetch --depth 1 origin 2051df32 || git -C UniXNU/drivers/AppleKeyStoreState fetch origin
-          git -C UniXNU/drivers/AppleKeyStoreState checkout 2051df32
+          git -C UniXNU/drivers/AppleKeyStoreState fetch --depth 1 origin 2051df32d057e101848fee7ed94020df1ddce129
+          git -C UniXNU/drivers/AppleKeyStoreState checkout 2051df32d057e101848fee7ed94020df1ddce129
           git -C UniXNU/drivers/AppleKeyStoreState apply --check "$GITHUB_WORKSPACE/device/patches/submodules/AppleKeyStoreState.patch"
           git -C UniXNU/drivers/AppleKeyStoreState apply "$GITHUB_WORKSPACE/device/patches/submodules/AppleKeyStoreState.patch"
           for patch in usb-power-and-user-ports memory-9gib kernel-file-names nvram-room; do
