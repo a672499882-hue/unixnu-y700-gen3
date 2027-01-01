@@ -37,14 +37,18 @@ jobs:
           set -euo pipefail
           sw_vers
           ls /Applications | grep -i '^Xcode' || true
+          echo "runner arch: $(uname -m)"
+          xcode=""
           for v in 26.6 26.5 26.4 26.3 26.2 26.1 26.0; do
-            if [ -d "/Applications/Xcode_$v.app" ]; then
-              echo "DEVELOPER_DIR=/Applications/Xcode_$v.app/Contents/Developer" >> "$GITHUB_ENV"
-              break
-            fi
+            if [ -d "/Applications/Xcode_$v.app" ]; then xcode="/Applications/Xcode_$v.app"; break; fi
           done
-          if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode.app ]; then
-            echo "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer" >> "$GITHUB_ENV"
+          if [ -z "$xcode" ]; then
+            for d in $(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V -r); do xcode="$d"; break; done
+          fi
+          if [ -n "$xcode" ]; then
+            echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+            xcode-select -p || true
+            sudo xcode-select -s "$xcode/Contents/Developer" || true
           fi
           xcodebuild -version || true
           brew install dtc llvm lld cmake mtools glslang ninja
@@ -86,10 +90,16 @@ jobs:
       - name: age
         env:
           AGE_VERSION: 1.4.0
-          AGE_SHA256: 4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876
+          AGE_SHA256_ARM64: 4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876
+          AGE_SHA256_AMD64: 1e85787809b37cd1917f67029f47f47ee9c9940545beb1f60e08ee5feac3fade
         run: |
           set -euo pipefail
-          archive=age-v${AGE_VERSION}-darwin-arm64.tar.gz
+          case "$(uname -m)" in
+            arm64) AGE_ARCH=arm64; AGE_SHA256="$AGE_SHA256_ARM64" ;;
+            x86_64) AGE_ARCH=amd64; AGE_SHA256="$AGE_SHA256_AMD64" ;;
+            *) echo "unsupported arch $(uname -m)"; exit 1 ;;
+          esac
+          archive=age-v${AGE_VERSION}-darwin-${AGE_ARCH}.tar.gz
           curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/FiloSottile/age/releases/download/v$AGE_VERSION/$archive"
           echo "$AGE_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 -c
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
