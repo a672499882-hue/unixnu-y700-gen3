@@ -52,6 +52,15 @@ jobs:
             echo "applied $patch"
           done
           git -C UniXNU/drivers/ArmCpu diff --stat
+      - name: Adreno740
+        run: |
+          set -euo pipefail
+          for patch in device/patches/adreno740/*.patch; do
+            git -C UniXNU/drivers/Adreno740 apply --check "$GITHUB_WORKSPACE/$patch"
+            git -C UniXNU/drivers/Adreno740 apply "$GITHUB_WORKSPACE/$patch"
+            echo "applied $patch"
+          done
+          git -C UniXNU/drivers/Adreno740 diff --stat
       - name: tools
         run: |
           set -euo pipefail
