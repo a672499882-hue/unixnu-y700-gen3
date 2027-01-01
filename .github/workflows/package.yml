@@ -46,12 +46,15 @@ jobs:
       - name: ArmCpu
         run: |
           set -euo pipefail
-          for patch in device/patches/armcpu/*.patch; do
-            git -C UniXNU/drivers/ArmCpu apply --check "$GITHUB_WORKSPACE/$patch"
-            git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/$patch"
-            echo "applied $patch"
-          done
+          git -C UniXNU/drivers/ArmCpu apply --check "$GITHUB_WORKSPACE/device/patches/submodules/ArmCpu.patch"
+          git -C UniXNU/drivers/ArmCpu apply "$GITHUB_WORKSPACE/device/patches/submodules/ArmCpu.patch"
           git -C UniXNU/drivers/ArmCpu diff --stat
+      - name: ArmDTPlatform
+        run: |
+          set -euo pipefail
+          git -C UniXNU/drivers/ArmDTPlatform apply --check "$GITHUB_WORKSPACE/device/patches/submodules/ArmDTPlatform.patch"
+          git -C UniXNU/drivers/ArmDTPlatform apply "$GITHUB_WORKSPACE/device/patches/submodules/ArmDTPlatform.patch"
+          git -C UniXNU/drivers/ArmDTPlatform diff --stat
       - name: Adreno740
         run: |
           set -euo pipefail
