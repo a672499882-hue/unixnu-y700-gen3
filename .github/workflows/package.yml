@@ -493,9 +493,14 @@ jobs:
         working-directory: UniXNU
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          AGE_KEY: ${{ secrets.AGE_KEY }}
         run: |
           set -euo pipefail
           python3 ../device/scripts/stage-tb321fu-sensor-reg.py
+          mkdir -p ../device/.cache/firmware/novatek
+          printf '%s' "$AGE_KEY" > "$RUNNER_TEMP/age-key.txt"
+          age -d -i "$RUNNER_TEMP/age-key.txt" -o ../device/.cache/firmware/novatek/novatek_ts_csot_fw.bin ../device/.github/novatek_ts_csot_fw.bin.age
+          rm -f "$RUNNER_TEMP/age-key.txt"
           ./unixnu build kernel -D ../device --os "$OS_PROFILE"
           work=$(./unixnu status --json -D ../device --os "$OS_PROFILE" | python3 -c 'import json, sys; print(json.load(sys.stdin)["output"])')
           mkdir -p ../out/kernel
