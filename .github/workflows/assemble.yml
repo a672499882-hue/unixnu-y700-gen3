@@ -1,0 +1,270 @@
+# 组装 tb321fu macOS 启动镜像（固件 + payload + boot.img）并跑所有校验脚本。
+# 在 GitHub Actions macOS runner 上执行，产物给本地 fastboot boot 内存试启动。
+name: assemble
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_run_id:
+        description: package workflow run id that holds kernel/data-seed/trustcache artifacts
+        default: '53086882990'
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  OS_PROFILE: macos-27.3-26C5035r
+
+jobs:
+  assemble:
+    runs-on: macos-26
+    timeout-minutes: 240
+    steps:
+      - name: Checkout device
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Tools
+        run: |
+          set -euo pipefail
+          brew install dtc llvm lld cmake mtools glslang ninja
+          LLVM_BIN="$(brew --prefix llvm)/bin"
+          LLD_BIN="$(brew --prefix lld)/bin"
+          echo "$LLVM_BIN" >> "$GITHUB_PATH"
+          echo "$LLD_BIN" >> "$GITHUB_PATH"
+          "$LLVM_BIN/clang" --version | head -2
+          "$LLVM_BIN/llvm-objcopy" --version | head -1
+          "$LLD_BIN/ld.lld" --version | head -1
+          dtc --version
+
+      - name: mkbootimg and avbtool
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg aosp-mkbootimg
+          git clone --depth 1 https://android.googlesource.com/platform/external/avb aosp-avb
+          mkdir -p bin
+          cat > bin/mkbootimg <<EOF
+          #!/bin/sh
+          exec python3 "$GITHUB_WORKSPACE/aosp-mkbootimg/mkbootimg.py" "\$@"
+          EOF
+          cat > bin/avbtool <<EOF
+          #!/bin/sh
+          exec python3 "$GITHUB_WORKSPACE/aosp-avb/avbtool" "\$@"
+          EOF
+          chmod +x bin/mkbootimg bin/avbtool
+          echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+          python3 aosp-mkbootimg/mkbootimg.py --help | head -3
+          python3 aosp-avb/avbtool version
+
+      - name: AOSP test key
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://android.googlesource.com/platform/external/avb/+/refs/heads/main/test/data/testkey_rsa4096.pem?format=TEXT" | base64 -d > avb-test-key.pem
+          head -1 avb-test-key.pem
+          openssl rsa -in avb-test-key.pem -noout -modulus | head -c 40; echo
+
+      - name: age
+        env:
+          AGE_VERSION: 1.4.0
+          AGE_SHA256: 4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876
+        run: |
+          set -euo pipefail
+          archive=age-v${AGE_VERSION}-darwin-arm64.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/FiloSottile/age/releases/download/v$AGE_VERSION/$archive"
+          echo "$AGE_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 -c
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/age/age" --version
+
+      - name: Sources (UniXNU + uefi-sheng at pins)
+        run: |
+          set -euo pipefail
+          ucommit=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml","rb"))["unixnu"]["commit"])')
+          git clone --filter=blob:none https://github.com/UniXNU/UniXNU.git UniXNU
+          git -C UniXNU checkout "$ucommit"
+          git -C UniXNU submodule update --init --recursive --depth 1
+          echo "UniXNU $(git -C UniXNU rev-parse --short HEAD)"
+          ecommit=$(python3 -c 'import tomllib; print(tomllib.load(open("device/upstream.toml","rb"))["uefi"]["commit"])')
+          git clone https://github.com/UniXNU/uefi-sheng.git uefi-sheng
+          git -C uefi-sheng checkout "$ecommit"
+          git -C uefi-sheng submodule update --init --recursive
+          echo "uefi-sheng $(git -C uefi-sheng rev-parse --short HEAD)"
+          ls uefi-sheng
+          ls uefi-sheng/Mu_Basecore | head
+
+      - name: Local config + proprietary files (decrypted in runner only)
+        env:
+          AGE_KEY: ${{ secrets.AGE_KEY }}
+        run: |
+          set -euo pipefail
+          cp device/local.toml.example device/local.toml
+          printf '%s' "$AGE_KEY" > "$RUNNER_TEMP/age-key.txt"
+          chmod 600 "$RUNNER_TEMP/age-key.txt"
+          mkdir -p device/.cache/firmware/dtb
+          age -d -i "$RUNNER_TEMP/age-key.txt" -o device/.cache/firmware/xbl_config_a device/.github/device-firmware/xbl_config_a.age
+          age -d -i "$RUNNER_TEMP/age-key.txt" -o device/.cache/firmware/dtb/006.dtb device/.github/device-firmware/dtb006.age
+          ls -l device/.cache/firmware device/.cache/firmware/dtb
+          shasum -a 256 device/.cache/firmware/dtb/006.dtb device/.cache/firmware/xbl_config_a
+          grep dtb_sha256 device/board.toml
+
+      - name: Build firmware
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export CLANG_BIN="$(brew --prefix llvm)/bin"
+          python3 device/scripts/build-tb321fu-firmware.py --unixnu "$PWD/UniXNU" --uefi "$PWD/uefi-sheng" \
+            --record "$PWD/out/firmware" --revision "$(git -C device rev-parse --short HEAD)"
+          ls -l out/firmware
+          cat out/firmware/firmware.json
+
+      - name: Fetch artifacts from package run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for n in kernel data-seed trustcache; do
+            gh run download "${{ inputs.package_run_id }}" -R "$GITHUB_REPOSITORY" -n "$n" -D "dl/$n"
+          done
+          for f in $(find dl -name '*.age' | sort); do
+            age -d -i "$RUNNER_TEMP/age-key.txt" -o "${f%.age}" "$f"
+          done
+          find dl -type f ! -name '*.age' | sort
+          shasum -a 256 dl/kernel/kernel.macho dl/kernel/kernel.lzma dl/data-seed/data-ram.dbr dl/trustcache/trustcache.bin
+
+      - name: Stage 1 (UEFI only)
+        run: |
+          set -euo pipefail
+          export PATH="$GITHUB_WORKSPACE/bin:$PATH"
+          mkdir -p out/stage-1
+          python3 device/scripts/build-tb321fu-bootimg.py --unixnu UniXNU --uefi uefi-sheng \
+            --firmware out/firmware --ramdisk none --avb-key avb-test-key.pem --out out/stage-1/boot.img
+          shasum -a 256 out/stage-1/boot.img | cut -c1-64 > out/stage-1/boot.sha256
+          cat out/stage-1/boot.sha256
+
+      - name: Build payloads and boot images (stages 2, 3, 4, 4-smp, 4b)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export PATH="$GITHUB_WORKSPACE/bin:$PATH"
+          ROOT="$PWD"
+          printf '%s' "${{ secrets.CHIP_ID }}" > "$RUNNER_TEMP/unique-chip-id"
+          tr -d '\r\n ' < "$RUNNER_TEMP/unique-chip-id" > "$RUNNER_TEMP/unique-chip-id.clean"
+          mv "$RUNNER_TEMP/unique-chip-id.clean" "$RUNNER_TEMP/unique-chip-id"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('device/board.toml'); t=p.read_text()
+          old='kernel_args = ["uefi-watchdog=1", "autoreset=2400", "usb-console=1"]'
+          assert old in t, 'kernel_args line changed'
+          p.write_text(t.replace(old,'kernel_args = ["uefi-watchdog=1", "autoreset=2400"]'))
+          PY
+
+          build_stage() {
+            S="$1"; KERNEL="$2"; PREPARED="$3"; shift 3
+            T="$ROOT/out/stage-$S"; mkdir -p "$T"
+            if [ -z "$PREPARED" ]; then
+              # stage 2 不带 entry probe：直接使用产物的 kernel.lzma（DBKLZMA1）
+              echo "stage $S uses plain kernel.lzma"
+            fi
+            ( cd UniXNU
+              UNIXNU_UNIQUE_CHIP_ID="$(cat "$RUNNER_TEMP/unique-chip-id")" ./unixnu build payload -D ../device --os "$OS_PROFILE" \
+                --kernel "$KERNEL" --trust-cache "$ROOT/dl/trustcache/trustcache.bin" \
+                --data-ramdisk "$ROOT/dl/data-seed/data-ram.dbr" "$@" > "$T/payload.log" 2>&1 ) || { tail -30 "$T/payload.log"; exit 1; }
+            cp UniXNU/out/tb321fu/$OS_PROFILE/tb321fu_macos/payload/payload.img "$T/payload.img"
+            shasum -a 256 "$T/payload.img" | cut -c1-64
+            if [ -n "$PREPARED" ]; then
+              python3 device/scripts/check-tb321fu-payload.py "$T/payload.img" --stage "$S" \
+                --unique-chip-id-file "$RUNNER_TEMP/unique-chip-id" --prepared "$PREPARED" --kernel "$KERNEL" \
+                --trust-cache "$ROOT/dl/trustcache/trustcache.bin" --data-ramdisk "$ROOT/dl/data-seed/data-ram.dbr" > "$T/check-payload.log" 2>&1 || { tail -30 "$T/check-payload.log"; exit 1; }
+            else
+              python3 device/scripts/check-tb321fu-payload.py "$T/payload.img" --stage "$S" \
+                --unique-chip-id-file "$RUNNER_TEMP/unique-chip-id" --kernel "$KERNEL" \
+                --trust-cache "$ROOT/dl/trustcache/trustcache.bin" --data-ramdisk "$ROOT/dl/data-seed/data-ram.dbr" > "$T/check-payload.log" 2>&1 || { tail -30 "$T/check-payload.log"; exit 1; }
+            fi
+            tail -3 "$T/check-payload.log" || true
+            python3 device/scripts/build-tb321fu-bootimg.py --unixnu UniXNU --uefi uefi-sheng \
+              --firmware out/firmware --ramdisk "$T/payload.img" --avb-key avb-test-key.pem --out "$T/boot.img"
+            shasum -a 256 "$T/boot.img" | cut -c1-64 > "$T/boot.sha256"
+            echo "stage $S READY $(cat $T/boot.sha256)"
+          }
+
+          prepare_kernel() {
+            S="$1"; shift
+            T="$ROOT/out/stage-$S"; mkdir -p "$T"
+            python3 device/scripts/prepare-tb321fu-kernel.py "$ROOT/dl/kernel/kernel.macho" "$T/kernel-probe.lzma" \
+              --unixnu "$ROOT/UniXNU" --uefi "$ROOT/uefi-sheng" "$@" > "$T/prepare.log" 2>&1 || { tail -30 "$T/prepare.log"; exit 1; }
+          }
+
+          # stage 2: payload from RAM, plain packed kernel, args without usb-console
+          build_stage 2 "$ROOT/dl/kernel/kernel.lzma" "" 
+
+          # stage 3: kernel entry probe; args without usb-console
+          prepare_kernel 3
+          build_stage 3 "$ROOT/out/stage-3/kernel-probe.lzma" "$ROOT/out/stage-3/kernel-probe.lzma.json"
+
+          # restore board.toml (usb-console back) for stages 4+
+          git -C device checkout -- board.toml
+
+          # stage 4: USB console
+          prepare_kernel 4
+          build_stage 4 "$ROOT/out/stage-4/kernel-probe.lzma" "$ROOT/out/stage-4/kernel-probe.lzma.json"
+
+          # stage 4b: same payload from slot a; verify the same payload against stage 4b
+          mkdir -p out/stage-4b
+          cp out/stage-4/boot.img out/stage-4b/boot.img
+          cp out/stage-4/boot.sha256 out/stage-4b/boot.sha256
+          cp out/stage-4/payload.img out/stage-4b/payload.img
+          cp out/stage-4/kernel-probe.lzma out/stage-4b/kernel-probe.lzma
+          cp out/stage-4/kernel-probe.lzma.json out/stage-4b/kernel-probe.lzma.json
+          python3 device/scripts/check-tb321fu-payload.py out/stage-4b/payload.img --stage 4b \
+            --unique-chip-id-file "$RUNNER_TEMP/unique-chip-id" --prepared out/stage-4b/kernel-probe.lzma.json \
+            --kernel out/stage-4b/kernel-probe.lzma --trust-cache dl/trustcache/trustcache.bin \
+            --data-ramdisk dl/data-seed/data-ram.dbr > out/stage-4b/check-payload.log 2>&1 || { tail -30 out/stage-4b/check-payload.log; exit 1; }
+          echo "stage 4b payload check ok"
+
+          # stage 4-smp: all eight cores; board device_tree -> tb321fu.dts; smp=1
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('device/board.toml'); t=p.read_text()
+          old='source = "device:dts/tb321fu-one-core.dts"'
+          assert old in t
+          p.write_text(t.replace(old,'source = "device:dts/tb321fu.dts"'))
+          PY
+          prepare_kernel 4-smp --kernel-arg smp=1
+          build_stage 4-smp "$ROOT/out/stage-4-smp/kernel-probe.lzma" "$ROOT/out/stage-4-smp/kernel-probe.lzma.json" --kernel-arg smp=1
+          git -C device checkout -- board.toml
+
+      - name: Upload stages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: assemble-stages
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            out/stage-*/boot.img
+            out/stage-*/boot.img.json
+            out/stage-*/boot.sha256
+            out/stage-*/payload.img
+            out/stage-*/payload.log
+            out/stage-*/check-payload.log
+            out/stage-*/prepare.log
+            out/firmware/firmware.json
+            out/firmware/SILICIUM_UEFI.fd
+            out/firmware/*.log
+
+      - name: Upload assemble logs always
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: assemble-logs
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            out/stage-*/*.log
+            dl/*/*.json
