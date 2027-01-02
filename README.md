@@ -93,3 +93,4 @@ names no licence yet and is not covered by ours: [docs/SOURCES.md](docs/SOURCES.
 [UniXNU](https://github.com/UniXNU/UniXNU), and uses work from several sibling ports: [docs/SOURCES.md](docs/SOURCES.md).
 
 Not made or approved by Apple or Lenovo.
+<!-- ci heartbeat: 2027-01-02 08:58 -->
